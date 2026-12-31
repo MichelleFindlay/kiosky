@@ -58,6 +58,17 @@ change `help.md`, change the translations too: `HelpTest` fails if their section
 tables or code blocks no longer match. To add a language, copy `help.md` to
 `help.<code>.md` (the two-letter ISO 639-1 code) and translate it.
 
+## Waking Fire tablets
+
+Fire tablets on Fire OS 8 don't let apps dismiss the lock screen, so a tablet that
+really went to sleep can light up on the lock screen and go dark again. If Kiosky
+isn't the device owner, turn the lock screen off once over adb:
+
+```
+adb shell locksettings set-disabled true
+adb reboot
+```
+
 ## Versions and updates
 
 The version is set in two places that must match: `app/AndroidManifest.xml` and `app/apktool.yml`. `versionName` is `MAJOR.MINOR.PATCH`. `versionCode` must always go up; use `MAJOR*10000 + MINOR*100 + PATCH` (1.0.0 → 10000, 1.2.3 → 10203).

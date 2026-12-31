@@ -168,6 +168,8 @@ public class MainActivity extends Activity {
     private int enrollTries;
     private final long[] offTaps = new long[5];       // five quick taps always wake a switched-off screen
     private int screenState = Options.NORMAL;
+    private long alarmAt = -1;                        // when ScheduleReceiver is set for; 0: not set, -1: unknown
+    private long litAt;                               // last time wakePanel() lit the screen
     private View blackout;
     private MotionWake motion;
     private boolean landingHome, clearHistoryOnLoad;
@@ -2245,16 +2247,19 @@ public class MainActivity extends Activity {
     /**
      * Works out what the screen should be doing now and applies it. Off: a black
      * overlay at zero brightness, kept on so a touch or motion can wake it; or, when
-     * nothing may wake it, actually off (Android's timeout, or lockNow as device owner)
-     * with an alarm to switch it back on at {@code on_at}.
+     * nothing may wake it, actually off (Android's timeout, or lockNow as device owner).
+     * Either way an alarm lights it at {@code on_at}, since the tablet may
+     * have gone to sleep regardless (power button, cover, "Keep the screen on" off).
      */
     private void updateScreen() {
         if (root == null || motion == null) return;
         Options o = options();
         long now = SystemClock.elapsedRealtime();
-        int sched = o.scheduled(Calendar.getInstance());
+        Calendar clock = Calendar.getInstance();
+        int sched = o.scheduled(clock);
         boolean off = sched == Options.OFF;
-        if (scheduledOff && !off) { // the off hours just ended
+        boolean hoursEnded = scheduledOff && !off;
+        if (hoursEnded) {
             wakeUntil = 0;
             lastTouch = lastActivity = now; // don't dim or go home straight away
             managed.addEvent("screen_schedule", Json.obj("state", "on"));
@@ -2263,6 +2268,12 @@ public class MainActivity extends Activity {
             managed.addEvent("screen_schedule", Json.obj("state", "off"));
         }
         scheduledOff = off;
+        long alarm = off ? o.nextOnAt(clock) : 0; // follows changes to on_at and the clock
+        if (alarm != alarmAt) {
+            alarmAt = alarm;
+            if (off) ScheduleReceiver.set(this, alarm);
+            else ScheduleReceiver.cancel(this);
+        }
 
         boolean idle = o.idleDimMinutes > 0 && now - lastActivity >= o.idleDimMinutes * MINUTE_MS;
         idleDimmed = idle && sched == Options.NORMAL;
@@ -2295,14 +2306,17 @@ public class MainActivity extends Activity {
         if (resumed && !safeMode && (forWaking || mqtt != null || pageWantsMotion)) motion.start(); // MQTT and pages hear of motion
         else motion.stop();
 
+        // This timer can beat the alarm to on_at, and has just cancelled it: light the screen here too
+        if (hoursEnded && state != Options.OFF) wakePanel();
+
         if (!changed) return;
         if (state == Options.OFF) {
             dismissToolbar();
             if (!o.wakeable() && !manualOff) {
                 getWindow().addFlags(WAKE_FLAGS); // so the alarm can bring it back over the lock screen
                 handler.removeCallbacks(clearWakeFlags);
-                ScheduleReceiver.set(this, o.nextOnAt(Calendar.getInstance()));
                 if (isDeviceOwner()) {
+                    disableKeyguard(); // Fire OS 8 won't let the alarm dismiss it
                     try {
                         Lockdown.dpm(this).lockNow();
                     } catch (Exception ignored) {
@@ -2311,9 +2325,33 @@ public class MainActivity extends Activity {
                 }
             }
         } else {
-            ScheduleReceiver.cancel(this);
             handler.removeCallbacks(clearWakeFlags);
             handler.postDelayed(clearWakeFlags, MINUTE_MS);
+        }
+    }
+
+    /** Lights the screen if the tablet is really asleep, not just showing black. */
+    private void wakePanel() {
+        long now = SystemClock.elapsedRealtime();
+        if (ScheduleReceiver.lit(this) || (litAt != 0 && now - litAt < 5000)) return;
+        litAt = now;
+        getWindow().addFlags(WAKE_FLAGS); // over the lock screen, where Android allows it
+        handler.removeCallbacks(clearWakeFlags);
+        handler.postDelayed(clearWakeFlags, MINUTE_MS);
+        ScheduleReceiver.light(this);
+    }
+
+    /**
+     * Turns the swipe-away lock screen off for good. Device owner only, and Android
+     * refuses if the tablet has a PIN or password. Never turned back on: that would undo
+     * "locksettings set-disabled", which is the same setting.
+     */
+    private void disableKeyguard() {
+        if (Build.VERSION.SDK_INT < 23 || !isDeviceOwner()) return;
+        try {
+            Lockdown.dpm(this).setKeyguardDisabled(admin(), true);
+        } catch (Exception ignored) {
+            // the lock screen stays as it was
         }
     }
 
@@ -2347,6 +2385,7 @@ public class MainActivity extends Activity {
         manualOff = false;
         if (scheduledOff) wakeUntil = now + minutes * MINUTE_MS;
         updateScreen();
+        wakePanel();
     }
 
     // ======================================================================

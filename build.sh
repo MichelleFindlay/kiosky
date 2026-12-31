@@ -41,8 +41,11 @@ javac -nowarn -Xlint:-options --release 8 -d "$P/build/stubcls" $(find "$P/stubs
 javac -Xlint:-options --release 8 -cp "$P/build/stubcls" -d "$P/build/cls" $(find "$P/src" -name '*.java')
 (cd "$P/build/cls" && jar cf ../app.jar .)
 
-# Java bytecode -> classes.dex
+# Java bytecode -> classes.dex. Drop the last build's copies first: apktool would
+# quietly package those if this step failed.
+rm -f "$P/app/classes.dex" "$P/app/build/apk/classes.dex"
 sh "$D2J/d2j-jar2dex.sh" -f -o "$P/app/classes.dex" "$P/build/app.jar"
+[ -s "$P/app/classes.dex" ] || { echo "No classes.dex was built." >&2; exit 1; }
 
 # Manifest + resources + dex -> unsigned APK
 java -jar "$T/apktool.jar" b -f "$P/app" -o "$P/build/unsigned.apk"

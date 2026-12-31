@@ -9,9 +9,9 @@ import android.os.Build;
 import android.os.PowerManager;
 
 /**
- * Turns the screen back on at the schedule's {@code on_at} when it went fully off
- * (no wake on touch or motion, so the tablet was allowed to sleep). The activity's
- * own timers stop while the tablet sleeps, so this uses an alarm.
+ * Turns the screen back on at the schedule's {@code on_at}. The activity's own timers
+ * may stop while the tablet sleeps, so this uses an alarm. Also lights a sleeping
+ * screen for the wake command: window flags alone don't.
  */
 public class ScheduleReceiver extends BroadcastReceiver {
 
@@ -19,6 +19,20 @@ public class ScheduleReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context c, Intent i) {
+        light(c);
+    }
+
+    /** Whether the screen is really on (a black page at zero brightness counts as on). */
+    static boolean lit(Context c) {
+        try {
+            return ((PowerManager) c.getSystemService("power")).isInteractive();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /** Powers the screen on and brings Kiosky to the front. */
+    static void light(Context c) {
         try {
             PowerManager pm = (PowerManager) c.getSystemService("power");
             // SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP | ON_AFTER_RELEASE
